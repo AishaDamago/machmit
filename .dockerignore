@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.idea
+.vscode
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+**/__pycache__
+**/*.pyc
+.env
+infrastructure/.terraform
+infrastructure/*.tfstate*
+README.md
+docs
+tests

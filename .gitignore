@@ -1,0 +1,29 @@
+# Python und uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+reports/
+dist/
+
+# IDE
+.idea/
+.vscode/
+
+# Lokale Geheimnisse
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Ansible
+*.retry
+
+# Betriebssystem
+.DS_Store
+Thumbs.db
