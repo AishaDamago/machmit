@@ -1,0 +1,47 @@
+[project]
+name = "task-api"
+version = "3.0.0"
+description = "Task-API für den DevOps-Kurs (Python-Version): FastAPI, SQLAlchemy, Alembic, MariaDB"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi==0.165.1",
+    "uvicorn==0.55.0",
+    "sqlalchemy==2.1.9",
+    "alembic==1.20.1",
+    "pymysql==1.2.4",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "httpx2==2.18.0",
+    "testcontainers[mysql]==4.15.0",
+    "ruff==0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: braucht eine echte MariaDB (Testcontainers oder TEST_DB_HOST)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = ["S101"]  # assert ist in Tests erlaubt
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106"]
+# Kursskripte rufen bewusst Programme wie kubectl oder minikube über den PATH auf.
+"scripts/**" = ["S105", "S603", "S606", "S607"]

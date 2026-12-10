@@ -1,0 +1,49 @@
+---
+- name: Betriebsbereitschaft der DevOps-Schulungs-VM prüfen
+  hosts: runner
+  connection: local
+  gather_facts: true
+
+  vars:
+    minikube_profile: minikube
+    minikube_cpus: 4
+    # Etwa die Hälfte des VM-Speichers, mindestens 3072 MB, höchstens 6144 MB
+    # (bei 8 GB VM-RAM also ca. 4300 MB – 6144 MB wären dort zu viel).
+    minikube_memory_mb: "{{ [[6144, (ansible_memtotal_mb * 0.55) | int] | min, 3072] | max }}"
+
+  tasks:
+    - name: Installierte Werkzeuge und Docker-Zugriff prüfen
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - uv --version
+        - python3 --version
+        - docker --version
+        - docker info
+        - kubectl version --client
+        - minikube version
+      changed_when: false
+
+    - name: Minikube-Status prüfen
+      ansible.builtin.command:
+        cmd: minikube status --profile "{{ minikube_profile }}"
+      register: minikube_status
+      changed_when: false
+      failed_when: false
+
+    - name: Minikube mit Docker-Treiber starten
+      ansible.builtin.command:
+        cmd: >-
+          minikube start
+          --profile {{ minikube_profile }}
+          --driver docker
+          --cpus {{ minikube_cpus }}
+          --memory {{ minikube_memory_mb }}
+          --wait all
+      when: minikube_status.rc != 0
+      changed_when: true
+
+    - name: Auf den Kubernetes-Node warten
+      ansible.builtin.command:
+        cmd: kubectl wait --for=condition=Ready node --all --timeout=180s
+      changed_when: false
+

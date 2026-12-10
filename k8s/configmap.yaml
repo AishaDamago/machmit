@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: task-api-config
+  labels:
+    app.kubernetes.io/name: task-api
+data:
+  DB_HOST: mariadb
+  DB_PORT: "3306"
+  DB_NAME: taskdb
+  DB_POOL_SIZE: "10"
+  LOG_LEVEL: INFO

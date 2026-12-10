@@ -1,0 +1,175 @@
+---
+# Verwandelt eine minimale Ubuntu-VM in einen lokalen DevOps-Schulungsrunner.
+# Das Playbook ist idempotent und kann wiederholt ausgeführt werden.
+- name: DevOps-Schulungs-VM vollständig vorbereiten
+  hosts: runner
+  connection: local
+  become: true
+
+  vars:
+    # Ansible wird vom Self-hosted Runner lokal gestartet. ACHTUNG: Wegen "become: true"
+    # sammelt Ansible auch die Fakten als root – ansible_user_id wäre dann "root" und
+    # ansible_env.HOME "/root". Lookups laufen dagegen immer als der Benutzer, der
+    # ansible-playbook gestartet hat (der Runner-Benutzer). Deshalb hier lookup('pipe', …).
+    runner_user: "{{ lookup('ansible.builtin.pipe', 'id -un') }}"
+    runner_home: "{{ lookup('ansible.builtin.pipe', 'getent passwd \"$(id -un)\" | cut -d: -f6') }}"
+
+    # uv verwaltet Python-Versionen und Abhängigkeiten des Projekts.
+    uv_version: "0.11.32"
+    project_python: "3.13"
+
+    # Die Werte kommen als Workflow-Inputs ueber Umgebungsvariablen. Dadurch
+    # werden keine Benutzereingaben direkt in einen Shell-Befehl interpoliert.
+    git_user_name: "{{ lookup('env', 'TRAINING_GIT_USER_NAME') }}"
+    git_user_email: "{{ lookup('env', 'TRAINING_GIT_USER_EMAIL') }}"
+
+  tasks:
+    - name: Unterstütztes Betriebssystem prüfen
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_major_version | int >= 22
+        fail_msg: "Unterstützt werden Ubuntu 22.04 oder neuer."
+
+    - name: Git-Identitaet aus Workflow-Eingaben pruefen
+      ansible.builtin.assert:
+        that:
+          - git_user_name | trim | length > 0
+          - git_user_email | trim | length > 0
+          - "'@' in git_user_email"
+        fail_msg: >-
+          Git-Name und Git-E-Mail fehlen oder sind ungueltig.
+          Starte den Bootstrap-Workflow mit beiden Eingabefeldern.
+
+    - name: Basispakete und Docker installieren
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - bash-completion
+          - ca-certificates
+          - curl
+          - gh
+          - git
+          - gnupg
+          - jq
+          - openssl
+          - python3
+          - python3-apt
+          - python3-venv
+          - unzip
+          - docker.io
+          - docker-compose-v2
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Globale Git-Konfiguration fuer den Runner-Benutzer schreiben
+      # Die Datei liegt bewusst im Home des normalen Benutzers und nicht unter /root.
+      ansible.builtin.template:
+        src: templates/gitconfig.j2
+        dest: "{{ runner_home }}/.gitconfig"
+        owner: "{{ runner_user }}"
+        mode: "0600"
+
+    - name: Docker-Dienst starten und beim Booten aktivieren
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Runner-Benutzer der Docker-Gruppe hinzufügen
+      ansible.builtin.user:
+        name: "{{ runner_user }}"
+        groups: docker
+        append: true
+
+    - name: Systemarchitektur für Binärdownloads bestimmen
+      ansible.builtin.set_fact:
+        binary_arch: "{{ 'amd64' if ansible_architecture in ['x86_64', 'amd64'] else 'arm64' }}"
+
+    - name: Aktuelle stabile kubectl-Version bestimmen
+      ansible.builtin.uri:
+        url: https://dl.k8s.io/release/stable.txt
+        return_content: true
+      register: kubectl_stable
+
+    - name: kubectl installieren
+      ansible.builtin.get_url:
+        url: "https://dl.k8s.io/release/{{ kubectl_stable.content | trim }}/bin/linux/{{ binary_arch }}/kubectl"
+        dest: /usr/local/bin/kubectl
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Minikube installieren
+      ansible.builtin.get_url:
+        url: "https://github.com/kubernetes/minikube/releases/latest/download/minikube-linux-{{ binary_arch }}"
+        dest: /usr/local/bin/minikube
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Installierte uv-Version prüfen
+      ansible.builtin.command: /usr/local/bin/uv --version
+      register: uv_installed
+      changed_when: false
+      failed_when: false
+
+    - name: uv herunterladen und nach /usr/local/bin entpacken
+      ansible.builtin.unarchive:
+        src: "https://github.com/astral-sh/uv/releases/download/{{ uv_version }}/uv-{{ 'x86_64' if binary_arch == 'amd64' else 'aarch64' }}-unknown-linux-gnu.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        extra_opts: ["--strip-components=1"]
+        owner: root
+        group: root
+        mode: "0755"
+      when: uv_version not in (uv_installed.stdout | default(''))
+
+    - name: Python {{ project_python }} für das Projekt bereitstellen (verwaltet von uv)
+      become: false
+      ansible.builtin.command:
+        cmd: "/usr/local/bin/uv python install {{ project_python }}"
+      register: uv_python
+      changed_when: "'Installed' in uv_python.stderr"
+
+    - name: Projektverzeichnisse im Home-Verzeichnis anlegen
+      become: false
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ runner_user }}"
+        mode: "0700"
+      loop:
+        - "{{ runner_home }}/.kube"
+        - "{{ runner_home }}/.minikube"
+
+    - name: Ordner für needrestart-Einstellungen anlegen
+      # Ubuntu Desktop (z. B. Hyper-V-Schnellerstellung) bringt needrestart nicht mit –
+      # dann fehlt der Ordner. Anlegen schadet nicht und gilt, falls needrestart später kommt.
+      ansible.builtin.file:
+        path: /etc/needrestart/conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Automatischen Runner-Neustart durch needrestart verhindern
+      # Paketupdates dürfen den laufenden GitHub-Job nicht unterbrechen.
+      ansible.builtin.copy:
+        dest: /etc/needrestart/conf.d/actions_runner_services.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          $nrconf{override_rc}{qr(^actions\.runner\..+\.service$)} = 0;
+
+    - name: Installation abgeschlossen markieren
+      ansible.builtin.copy:
+        dest: /var/lib/task-api-training-bootstrap-complete
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          Installation durch Ansible abgeschlossen.
+          Nach dem ersten Lauf ist ein Neustart erforderlich.

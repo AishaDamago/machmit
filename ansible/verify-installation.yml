@@ -1,0 +1,29 @@
+---
+# Prüfung direkt nach der Installation. Docker-Zugriff als normaler Benutzer wird
+# erst nach dem erforderlichen Neustart im normalen Deployment geprüft.
+- name: Installierte Werkzeuge kontrollieren
+  hosts: runner
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Werkzeugversionen abfragen
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - uv --version
+        - uv python find 3.13
+        - docker --version
+        - kubectl version --client
+        - minikube version
+        - openssl version
+        - git --version
+      changed_when: false
+
+    - name: Globale Git-Konfiguration des Runner-Benutzers pruefen
+      ansible.builtin.command: "git config --global --get {{ item }}"
+      loop:
+        - user.name
+        - user.email
+        - init.defaultBranch
+        - core.autocrlf
+      changed_when: false

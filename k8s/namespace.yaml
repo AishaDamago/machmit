@@ -1,0 +1,8 @@
+# Eigener Bereich im Cluster für die Task-API und ihre Datenbank.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: training
+  labels:
+    environment: training
+    application: task-api
