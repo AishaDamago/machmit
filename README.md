@@ -1,4 +1,4 @@
-# Task-API – Kursprojekt DevOps (Python-Version)
+# Task-API – Kursprojekt DevOps (Python-Version) :D
 
 Eine kleine REST-Anwendung zur Verwaltung von Aufgaben („Tasks“). An ihr lernt ihr im Kurs den ganzen Weg vom Quellcode bis zum Betrieb: **Git → Tests → Container → Kubernetes → Pipeline → Automatisierung → Überwachung**.
 
