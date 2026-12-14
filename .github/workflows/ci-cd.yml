@@ -1,5 +1,5 @@
 name: 02 - Build, Test and Deploy
-
+# commentar: |EIne GitHub Actions Workflow-Datei, die den Build, die Tests und das Deployment der Task-API orchestriert.
 on:
   push:
     branches: [main]
