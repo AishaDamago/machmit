@@ -1,0 +1,166 @@
+name: 02 - Build, Test and Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.13"
+  UV_VERSION: "0.11.32"
+  ANSIBLE_CORE_VERSION: "2.22.0"
+  MINIKUBE_PROFILE: "minikube"
+  K8S_NAMESPACE: "training"
+  DEPLOYMENT_NAME: "task-api"
+  IMAGE_NAME: "task-api"
+
+jobs:
+  # Pull-Request-Code läuft nicht auf dem privilegierten Self-hosted Runner.
+  verify:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Python einrichten
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: uv installieren
+        run: python -m pip install "uv==${UV_VERSION}"
+
+      - name: Abhängigkeiten exakt nach uv.lock installieren
+        run: uv sync --frozen
+
+      - name: Code-Stil prüfen (ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Ansible-Playbooks prüfen (Syntax)
+        # Änderungen der FISI an ansible/ werden so schon im Pull Request geprüft.
+        run: |
+          python -m pip install "ansible-core==${ANSIBLE_CORE_VERSION}"
+          ansible-galaxy collection install community.general
+          for playbook in ansible/*.yml; do
+            ansible-playbook --inventory ansible/inventory.ini --syntax-check "${playbook}"
+          done
+
+      - name: requirements.txt passt zu uv.lock
+        # Das Dockerfile installiert aus requirements.txt – sie darf nicht veralten.
+        run: |
+          uv export --no-dev --no-emit-project --no-header --format requirements-txt \
+            --output-file /tmp/requirements.txt --quiet
+          diff -u requirements.txt /tmp/requirements.txt
+
+      - name: Tests ausführen
+        # Die Integrationstests starten eine temporäre MariaDB über Testcontainers.
+        run: uv run pytest --junitxml=reports/junit.xml
+
+      - name: Testberichte bei Fehlern sichern
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  deploy:
+    name: Deploy to local Minikube
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 40
+    concurrency:
+      group: task-api-minikube-deployment
+      cancel-in-progress: false
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Skripte ausführbar machen
+        run: chmod +x scripts/*.py
+
+      - name: VM und Minikube mit Ansible prüfen
+        run: |
+          ansible-playbook \
+            --inventory ansible/inventory.ini \
+            ansible/playbook.yml
+
+      - name: Namespace anlegen
+        run: kubectl apply --filename k8s/namespace.yaml
+
+      - name: Datenbank-Secret sicherstellen
+        env:
+          DB_PASSWORD: ${{ secrets.TRAINING_DB_PASSWORD }}
+          DB_ROOT_PASSWORD: ${{ secrets.TRAINING_DB_ROOT_PASSWORD }}
+        run: ./scripts/ensure-database-secret.py
+
+      - name: MariaDB deployen
+        run: |
+          kubectl apply --namespace "${K8S_NAMESPACE}" --filename k8s/configmap.yaml
+          kubectl apply --namespace "${K8S_NAMESPACE}" --filename k8s/mariadb-service.yaml
+          kubectl apply --namespace "${K8S_NAMESPACE}" --filename k8s/mariadb-statefulset.yaml
+          kubectl rollout status --namespace "${K8S_NAMESPACE}" \
+            statefulset/mariadb --timeout=300s
+
+      - name: Unveränderlichen Image-Tag setzen
+        run: echo "IMAGE_TAG=${GITHUB_SHA::12}" >> "${GITHUB_ENV}"
+
+      - name: Task-API-Image direkt in Minikube bauen
+        # Für die lokale Demo wird keine externe Container Registry benötigt.
+        run: |
+          minikube image build --profile "${MINIKUBE_PROFILE}" \
+            --tag "${IMAGE_NAME}:${IMAGE_TAG}" .
+          minikube image ls --profile "${MINIKUBE_PROFILE}" \
+            | grep -F "${IMAGE_NAME}:${IMAGE_TAG}"
+
+      - name: Task-API deployen
+        run: |
+          kubectl apply --namespace "${K8S_NAMESPACE}" --filename k8s/service.yaml
+          kubectl apply --namespace "${K8S_NAMESPACE}" --filename k8s/pod-disruption-budget.yaml
+          sed "s|task-api:IMAGE_TAG|${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml \
+            | kubectl apply --namespace "${K8S_NAMESPACE}" --filename -
+
+      - name: Rollout abwarten
+        run: |
+          kubectl rollout status --namespace "${K8S_NAMESPACE}" \
+            "deployment/${DEPLOYMENT_NAME}" --timeout=300s
+
+      - name: API-Smoke-Test
+        run: |
+          kubectl get statefulset,deployment,pods,service,pvc \
+            --namespace "${K8S_NAMESPACE}" --output wide
+          ./scripts/smoke-test.py
+
+      - name: Diagnose bei Fehlern
+        if: failure()
+        run: |
+          kubectl get statefulset,deployment,pods,service,replicaset,pvc \
+            --namespace "${K8S_NAMESPACE}" --output wide || true
+          kubectl describe pods --namespace "${K8S_NAMESPACE}" || true
+          kubectl get events --namespace "${K8S_NAMESPACE}" \
+            --sort-by=.metadata.creationTimestamp || true
+
+          for pod in $(kubectl get pods --namespace "${K8S_NAMESPACE}" -o name 2>/dev/null); do
+            echo "=== ${pod} ==="
+            kubectl logs --namespace "${K8S_NAMESPACE}" "${pod}" \
+              --all-containers=true --tail=200 || true
+            kubectl logs --namespace "${K8S_NAMESPACE}" "${pod}" \
+              --all-containers=true --previous --tail=200 || true
+          done

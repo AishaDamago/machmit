@@ -19,12 +19,12 @@ env:
   DEPLOYMENT_NAME: "task-api"
   IMAGE_NAME: "task-api"
 
-jobs:
+
   # Pull-Request-Code läuft nicht auf dem privilegierten Self-hosted Runner.
   verify:
-    name: Build and test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  name: Build and test
+  runs-on: ubuntu-latest
+  timeout-minutes: 20
 
     steps:
       - name: Repository auschecken
