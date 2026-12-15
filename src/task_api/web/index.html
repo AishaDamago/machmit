@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task-API – Aufgaben</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Aufgaben</h1>
+    <!-- Zeigt, ob API und Datenbank laufen (GET /api/health) -->
+    <span id="health" class="badge">prüfe …</span>
+  </header>
+
+  <main>
+    <!-- Neue Aufgabe anlegen (POST /api/tasks) -->
+    <section class="card">
+      <h2>Neue Aufgabe</h2>
+      <form id="new-task">
+        <label>Titel
+          <input name="title" required maxlength="120" placeholder="z. B. Palette umlagern">
+        </label>
+        <label>Beschreibung
+          <input name="description" maxlength="1000" placeholder="optional">
+        </label>
+        <div class="row">
+          <label>Priorität
+            <select name="priority">
+              <option value="LOW">niedrig</option>
+              <option value="MEDIUM" selected>mittel</option>
+              <option value="HIGH">hoch</option>
+            </select>
+          </label>
+          <label>Fällig am
+            <input name="dueDate" type="date">
+          </label>
+        </div>
+        <button type="submit">Anlegen</button>
+      </form>
+      <p id="message" role="status"></p>
+    </section>
+
+    <!-- Liste aller Aufgaben (GET /api/tasks) -->
+    <section class="card">
+      <div class="row between">
+        <h2>Liste</h2>
+        <input id="filter" type="search" placeholder="Filtern nach Titel …">
+      </div>
+      <ul id="tasks"></ul>
+      <p id="empty" hidden>Noch keine Aufgaben.</p>
+    </section>
+  </main>
+
+  <footer>
+    <a href="/docs">API-Dokumentation</a> · <span id="version"></span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

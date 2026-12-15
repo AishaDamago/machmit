@@ -18,6 +18,14 @@ DOCS_CSP = (
     "style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com"
 )
 
+# Das Frontend unter /app/ lädt eigene Skripte und Stylesheets und ruft die API auf –
+# alles von derselben Adresse ('self'), nichts von fremden Servern, kein Inline-Code.
+WEB_PREFIX = "/app"
+WEB_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; frame-ancestors 'none'"
+)
+
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -44,4 +52,6 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers[name] = value
         if request.url.path in DOCS_PATHS:
             response.headers["Content-Security-Policy"] = DOCS_CSP
+        elif request.url.path == WEB_PREFIX or request.url.path.startswith(WEB_PREFIX + "/"):
+            response.headers["Content-Security-Policy"] = WEB_CSP
         return response

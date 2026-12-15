@@ -6,8 +6,11 @@ Nur an dieser Stelle trifft die API auf den Datenbank-Adapter. Tests rufen
 
 import logging
 from collections.abc import Callable
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from task_api import __version__
 from task_api.api import health, tasks
@@ -17,6 +20,9 @@ from task_api.config.settings import Settings
 from task_api.service import TaskService
 
 LOG_FORMAT = "%(asctime)s %(levelname)5s %(name)s: %(message)s"
+
+# Einfaches Frontend (HTML/CSS/JavaScript) – wird von der API selbst unter /app/ ausgeliefert.
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 def configure_logging(level: str = "INFO") -> None:
@@ -32,6 +38,12 @@ def create_app(service: TaskService, database_ping: Callable[[], None]) -> FastA
     register_error_handlers(app)
     app.include_router(tasks.router)
     app.include_router(health.router)
+    app.mount("/app", StaticFiles(directory=WEB_DIR, html=True), name="web")
+
+    @app.get("/", include_in_schema=False)
+    def start_page() -> RedirectResponse:
+        return RedirectResponse("/app/")
+
     return app
 
 
